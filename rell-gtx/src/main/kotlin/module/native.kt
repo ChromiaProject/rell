@@ -5,6 +5,7 @@
 package net.postchain.rell.module
 
 import net.postchain.common.BlockchainRid
+import net.postchain.common.exception.UserMistake
 import net.postchain.gtv.Gtv
 import net.postchain.rell.api.nativ.RellNativeEnvironment
 import net.postchain.rell.base.model.FullName
@@ -27,14 +28,41 @@ internal class PostchainRellNativeEnvironment(
 ): RellNativeEnvironment
 
 internal object PostchainNativeUtils {
-    fun getNativeProvider(env: RellNativeEnvironment, nativeConfig: Gtv?): Rt_NativeProvider {
-        val funs = getNativeFuns(env, nativeConfig)
+    const val ENV_ALLOW_NATIVE_MODULES = "POSTCHAIN_RELL_ALLOW_NATIVE_MODULES"
+    const val PROP_ALLOW_NATIVE_MODULES = "postchain.rell.allowNativeModules"
+
+    fun isNativeAllowedByEnv(
+        propGetter: (String) -> String? = System::getProperty,
+        envGetter: (String) -> String? = System::getenv,
+    ): Boolean =
+        propGetter(PROP_ALLOW_NATIVE_MODULES)?.trim()?.equals("true", ignoreCase = true) == true ||
+            envGetter(ENV_ALLOW_NATIVE_MODULES)?.trim()?.equals("true", ignoreCase = true) == true
+
+    fun getNativeProvider(
+        env: RellNativeEnvironment,
+        nativeConfig: Gtv?,
+        allowNativeModules: Boolean = isNativeAllowedByEnv(),
+    ): Rt_NativeProvider {
+        val funs = getNativeFuns(env, nativeConfig, allowNativeModules)
         return PostchainNativeModuleProvider(funs)
     }
 
-    private fun getNativeFuns(env: RellNativeEnvironment, nativeConfig: Gtv?): ImmMap<FullName, Rt_NativeFunction> {
+    private fun getNativeFuns(
+        env: RellNativeEnvironment,
+        nativeConfig: Gtv?,
+        allowNativeModules: Boolean,
+    ): ImmMap<FullName, Rt_NativeFunction> {
         nativeConfig ?: return immMapOf()
-        return nativeConfig.asDict().map {
+        val entries = nativeConfig.asDict()
+        if (entries.isEmpty()) return immMapOf()
+        if (!allowNativeModules) {
+            throw UserMistake(
+                "Rell native modules (gtx.rell.native) are disabled by default. " +
+                    "Enable explicitly via RellPostchainModuleEnvironment(allowNativeModules = true) " +
+                    "or $ENV_ALLOW_NATIVE_MODULES=true."
+            )
+        }
+        return entries.map {
                 val moduleName = ModuleName.of(it.key)
                 val className = it.value.asString()
                 getNativeModuleFuns(env, moduleName, className)
@@ -48,7 +76,8 @@ internal object PostchainNativeUtils {
         moduleName: ModuleName,
         className: String,
     ): ImmMap<FullName, Rt_NativeFunction> {
-        val cls = Class.forName(className).kotlin
+        val classLoader = Thread.currentThread().contextClassLoader ?: PostchainNativeUtils::class.java.classLoader
+        val cls = Class.forName(className, false, classLoader).kotlin
         val obj = getNativeFunsForClass(env, cls)
         return cls.memberFunctions
             .filter { it.visibility == KVisibility.PUBLIC }
@@ -59,6 +88,7 @@ internal object PostchainNativeUtils {
     }
 
     private fun getNativeFunsForClass(env: RellNativeEnvironment, cls: KClass<*>): Any {
+        require(!cls.isAbstract) { "Class cannot be abstract: ${cls.jvmName}" }
         val pubCons = cls.constructors.filter { it.visibility == KVisibility.PUBLIC }
 
         val con1 = pubCons.firstOrNull {

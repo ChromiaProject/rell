@@ -181,7 +181,7 @@ private class RellGTXOperation(
             lastBlockTime = lastBlocktime,
             transactionIid = txIID,
             blockHeight = blockHeight,
-            opIndex = data.opIndex,
+            opIndex = [redacted],
             signers = data.signers.mapToImmList { it.toBytes() },
             allOperations = data.operations.toImmList(),
         )
@@ -197,7 +197,7 @@ private class RellGTXOperation(
             lastBlockTime = ctx.timestamp,
             transactionIid = ctx.txIID,
             blockHeight = blockHeight,
-            opIndex = data.opIndex,
+            opIndex = [redacted],
             signers = data.signers.mapToImmList { it.toBytes() },
             allOperations = data.operations.toImmList(),
             eCtx = ctx,
@@ -392,7 +392,7 @@ private class RellPostchainModule(
         heightProvider: Rt_ChainHeightProvider,
         dbReadOnly: Boolean,
     ): Rt_ExecutionContext {
-        val sqlMapping = Rt_ChainSqlMapping(eCtx.chainID)
+        val sqlMapping = [redacted])
 
         val chainDeps = chainDeps.mapValues { (_, rid) -> Rt_ChainDependency(rid) }
 
@@ -478,7 +478,7 @@ private class RellPostchainModule(
     }
 
     override fun getInitialDatums(ctx: EContext): List<SnapshotDatum> {
-        val sqlMapping = Rt_ChainSqlMapping(ctx.chainID)
+        val sqlMapping = [redacted])
         val sqlCtx = Rt_RegularSqlContext.createNoExternalChains(rrApp, sqlMapping)
         val sqlExec = createSqlExecutor(ctx)
 
@@ -510,7 +510,7 @@ private class RellPostchainModule(
     }
 
     override fun finalizeImport(ctx: EContext) {
-        val sqlMapping = Rt_ChainSqlMapping(ctx.chainID)
+        val sqlMapping = [redacted])
         val sqlCtx = Rt_RegularSqlContext.createNoExternalChains(rrApp, sqlMapping)
         val sqlExec = createSqlExecutor(ctx)
 
@@ -538,7 +538,7 @@ private class RellPostchainModule(
     }
 
     override fun constructDatum(ctx: EContext, datumList: List<SnapshotDatum>) {
-        val sqlMapping = Rt_ChainSqlMapping(ctx.chainID)
+        val sqlMapping = [redacted])
         val sqlCtx = Rt_RegularSqlContext.createNoExternalChains(rrApp, sqlMapping)
         val sqlExec = createSqlExecutor(ctx)
 
@@ -616,6 +616,7 @@ class RellPostchainModuleEnvironment(
     val precompiledApp: RellGtxModuleApp? = null,
     val txContextFactory: Rt_PostchainTxContextFactory = Rt_DefaultPostchainTxContextFactory,
     val sqlInterceptor: SqlInterceptor? = null,
+    val allowNativeModules: Boolean = false,
 ) {
     companion object {
         val DEFAULT = RellPostchainModuleEnvironment()
@@ -658,7 +659,8 @@ class RellPostchainModuleFactory(env: RellPostchainModuleEnvironment? = null): G
             val dbInitLogLevel = rellNode["dbInitLogLevel"]?.asInteger()?.toInt() ?: env.dbInitLogLevel
 
             val nativeEnv = PostchainRellNativeEnvironment(config, blockchainRID)
-            val nativeProvider = PostchainNativeUtils.getNativeProvider(nativeEnv, rellNode["native"])
+            val allowNative = env.allowNativeModules || PostchainNativeUtils.isNativeAllowedByEnv()
+            val nativeProvider = PostchainNativeUtils.getNativeProvider(nativeEnv, rellNode["native"], allowNative)
 
             val moduleConfig = RellModuleConfig(
                 sqlLogging = env.sqlLog,
