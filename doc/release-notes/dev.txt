@@ -1,1 +1,9 @@
 UNRELEASED NOTES
+
+crypto.pqc_verify_signature(data_hash: byte_array, pubkey: byte_array, signature: byte_array, algorithm: text): boolean;
+
+    Verifies a pure ML-DSA-65 signature over a 32-byte digest. The public key must be the
+    1,974-byte canonical SPKI for OID 2.16.840.1.101.3.4.3.18, and the signature must be
+    3,309 bytes. This is the same check Postchain uses for id `ml-dsa-65`. It does not
+    accept ML-DSA-44, and a SHA-256 tag is not a signature. `secp256k1` verification is
+    unchanged.

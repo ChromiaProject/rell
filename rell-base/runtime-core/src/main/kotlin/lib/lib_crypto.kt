@@ -50,7 +50,7 @@ internal object Lib_Crypto {
                 Various cryptographic functions for purposes such as:
                 - computing data digests (hashes) (see `sha256()`, `keccak256()`)
                 - signing with a private key (see `get_signature()`, `eth_sign()`)
-                - verifying signatures (see `verify_signature()`)
+                - verifying signatures (see `verify_signature()`, `pqc_verify_signature()`)
                 - computing a public key from a signature and a hash (see `eth_ecrecover()`)
                 - converting between key formats and addresses (see `eth_pubkey_to_address()`,
                   `eth_privkey_to_address()`, `privkey_to_pubkey()`, `pubkey_encode()`, `pubkey_to_xy()` and
@@ -507,6 +507,8 @@ internal object Lib_Crypto {
                     Rt_ByteArrayValue.get(bytes)
                 }
             }
+
+            Lib_Crypto_Pqc.register(this)
         }
     }
 
