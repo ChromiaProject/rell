@@ -5,10 +5,14 @@
 package net.postchain.rell.base.lib
 
 import net.postchain.common.toHex
+import net.postchain.crypto.CURVE
 import net.postchain.crypto.Secp256K1CryptoSystem
+import net.postchain.crypto.Signature as PostchainSignature
+import net.postchain.crypto.encodeSignature
 import net.postchain.rell.base.testutils.BaseRellTest
 import org.bouncycastle.jcajce.spec.MLDSAParameterSpec
 import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Security
@@ -16,6 +20,7 @@ import java.security.Signature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The FT4 call is `crypto.pqc_verify_signature(digest, pubkey, signature, algorithm)`.
@@ -43,6 +48,18 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
         val raw = signHybridOver(digest, digest)
         assertFalse(raw.domain.contentEquals(digest))
         chk(call(digest, raw.pubkey, raw.signature), "boolean[false]")
+
+        val secpPub = signed.pubkey.copyOfRange(6, 39)
+        val high = highS(signed.secpSig)
+        assertTrue(secp.verifyDigest(signed.domain, PostchainSignature(secpPub, high)))
+        val mlSig = signed.signature.copyOfRange(signed.signature.size - 3309, signed.signature.size)
+        chk(call(digest, signed.pubkey, encode(HEADER, high, mlSig)), "boolean[false]")
+    }
+
+    private fun highS(signature: ByteArray): ByteArray {
+        val r = BigInteger(1, signature.copyOfRange(0, 32))
+        val s = BigInteger(1, signature.copyOfRange(32, 64))
+        return encodeSignature(r, CURVE.n.subtract(s))
     }
 
     private fun call(digest: ByteArray, pubkey: ByteArray, signature: ByteArray) =
