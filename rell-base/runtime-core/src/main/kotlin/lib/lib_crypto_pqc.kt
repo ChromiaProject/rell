@@ -4,7 +4,11 @@
 
 package net.postchain.rell.base.lib
 
+import net.postchain.crypto.CURVE
+import net.postchain.crypto.HALF_CURVE_ORDER
+import net.postchain.crypto.Signature as PostchainSignature
 import net.postchain.rell.base.lmodel.dsl.Ld_NamespaceDsl
+import net.postchain.rell.base.runtime.PostchainGtvUtils
 import net.postchain.rell.base.runtime.Rt_BooleanValue
 import net.postchain.rell.base.runtime.Rt_ByteArrayValue
 import net.postchain.rell.base.runtime.Rt_Exception
@@ -16,7 +20,9 @@ import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.ByteArrayInputStream
+import java.math.BigInteger
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.Security
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -24,15 +30,23 @@ import java.security.spec.X509EncodedKeySpec
 /**
  * Rell binding for the Postchain ML-DSA-65 verifier.
  *
- * Verification matches [net.postchain] `MlDsa65CryptoSystem`: pure ML-DSA over the 32-byte
- * digest, BouncyCastle `ML-DSA`, no context parameter, and only OID id-ml-dsa-65.
- * A digest tag is not accepted as a signature.
+ * `ml-dsa-65` matches Postchain `MlDsa65CryptoSystem`: pure ML-DSA over the 32-byte digest.
+ * `hybrid-secp256k1-mldsa65` matches the FT4 envelope: both secp256k1 and ML-DSA-65 must
+ * verify SHA-256("chromia-pqc-v1:hybrid-secp256k1-mldsa65" || digest). A digest tag is not
+ * a signature. This does not replace secp256k1 consensus.
  */
 internal object Lib_Crypto_Pqc {
     private const val PROVIDER = "BC"
     private const val ALGORITHM = "ML-DSA"
     private const val SCHEME_ID = "ml-dsa-65"
+    private const val HYBRID_ID = "hybrid-secp256k1-mldsa65"
+    private const val HYBRID_DOMAIN = "chromia-pqc-v1:hybrid-secp256k1-mldsa65"
+    private val HYBRID_HEADER = byteArrayOf(0x50, 0x51, 0x01, 0x02)
     private const val DIGEST_BYTES = 32
+    private const val SECP_PUB_BYTES = 33
+    private const val SECP_SIG_BYTES = 64
+    private const val HYBRID_PUB_BYTES = 2015
+    private const val HYBRID_SIG_BYTES = 3381
 
     /** FIPS 204 Table 2, same sizes measured against BouncyCastle 1.87. */
     private const val SPKI_BYTES = 1974
@@ -43,32 +57,51 @@ internal object Lib_Crypto_Pqc {
     fun register(dsl: Ld_NamespaceDsl) = with(dsl) {
         function("pqc_verify_signature", result = "boolean", pure = true, since = "0.17.0") {
             """
-                Verify an ML-DSA-65 signature over a 32-byte digest.
+                Verify an ML-DSA-65 signature, or a hybrid secp256k1 + ML-DSA-65 signature, over a 32-byte digest.
 
-                `algorithm` must be `ml-dsa-65`. The public key must be the canonical 1,974-byte
-                X.509 SPKI for OID 2.16.840.1.101.3.4.3.18, and the signature must be 3,309 bytes.
-                The digest bytes are verified as the message, which is how Postchain `ml-dsa-65` signs.
-                Returns `false` when the key, the OID, or the signature does not match.
-                This does not verify secp256k1. Use `verify_signature()` for that.
+                `ml-dsa-65` requires the canonical 1,974-byte SPKI and a 3,309-byte signature.
+                `hybrid-secp256k1-mldsa65` requires the 2,015-byte FT4 envelope and a 3,381-byte envelope.
+                Both hybrid halves must verify the domain digest. A SHA-256 tag is rejected.
+                secp256k1-only signatures still use `verify_signature()`.
             """.comment()
             val data_hash by param(Rt_ByteArrayValue, comment = "the 32-byte digest that was signed")
-            val pubkey by param(Rt_ByteArrayValue, comment = "the ML-DSA-65 public key, X.509 SPKI")
-            val signature by param(Rt_ByteArrayValue, comment = "the 3,309-byte ML-DSA-65 signature")
-            val algorithm by param(Rt_TextValue, comment = "must be ml-dsa-65")
+            val pubkey by param(Rt_ByteArrayValue, comment = "the ML-DSA-65 public key, or the hybrid envelope")
+            val signature by param(Rt_ByteArrayValue, comment = "the ML-DSA-65 signature, or the hybrid envelope")
+            val algorithm by param(Rt_TextValue, comment = "ml-dsa-65 or hybrid-secp256k1-mldsa65")
             body(Rt_BooleanValue) {
                 Rt_Utils.check(data_hash.value.size == DIGEST_BYTES) {
                     "fn:crypto.pqc_verify_signature:datahash_size:${data_hash.value.size}" to
                         "Wrong size of data hash: ${data_hash.value.size} instead of $DIGEST_BYTES"
                 }
-                if (algorithm.value != SCHEME_ID) {
-                    throw Rt_Exception.common(
+                when (algorithm.value) {
+                    SCHEME_ID -> verifyMlDsa65(data_hash.value, pubkey.value, signature.value)
+                    HYBRID_ID -> verifyHybrid(data_hash.value, pubkey.value, signature.value)
+                    else -> throw Rt_Exception.common(
                         "fn:crypto.pqc_verify_signature:unknown_algorithm:${algorithm.value}",
                         "Unsupported PQC algorithm: ${algorithm.value}",
                     )
                 }
-                verifyMlDsa65(data_hash.value, pubkey.value, signature.value)
             }
         }
+    }
+
+    fun verifyHybrid(dataHash: ByteArray, pubkey: ByteArray, signature: ByteArray): Boolean {
+        if (pubkey.size != HYBRID_PUB_BYTES || signature.size != HYBRID_SIG_BYTES) return false
+        val publicParts = decodeEnvelope(pubkey, SECP_PUB_BYTES, SPKI_BYTES) ?: return false
+        val signatureParts = decodeEnvelope(signature, SECP_SIG_BYTES, SIGNATURE_BYTES) ?: return false
+        if (!isCanonicalLowS(signatureParts.first)) return false
+        val domain = domainDigest(dataHash)
+        val secpOk = try {
+            PostchainGtvUtils.cryptoSystem.validatePubKey(publicParts.first) &&
+                PostchainGtvUtils.cryptoSystem.verifyDigest(
+                    domain,
+                    PostchainSignature(publicParts.first, signatureParts.first),
+                )
+        } catch (_: Exception) {
+            false
+        }
+        if (!secpOk) return false
+        return verifyMlDsa65(domain, publicParts.second, signatureParts.second)
     }
 
     fun verifyMlDsa65(digest: ByteArray, pubkey: ByteArray, signature: ByteArray): Boolean {
@@ -87,6 +120,33 @@ internal object Lib_Crypto_Pqc {
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun domainDigest(dataHash: ByteArray): ByteArray {
+        val prefix = HYBRID_DOMAIN.toByteArray(Charsets.UTF_8)
+        val input = ByteArray(prefix.size + dataHash.size)
+        System.arraycopy(prefix, 0, input, 0, prefix.size)
+        System.arraycopy(dataHash, 0, input, prefix.size, dataHash.size)
+        return MessageDigest.getInstance("SHA-256").digest(input)
+    }
+
+    private fun decodeEnvelope(bytes: ByteArray, firstLength: Int, secondLength: Int): Pair<ByteArray, ByteArray>? {
+        if (bytes.size != 4 + 2 + firstLength + 2 + secondLength) return null
+        if (!bytes.copyOfRange(0, 4).contentEquals(HYBRID_HEADER)) return null
+        if (readU16(bytes, 4) != firstLength) return null
+        val secondAt = 6 + firstLength
+        if (readU16(bytes, secondAt) != secondLength) return null
+        return bytes.copyOfRange(6, 6 + firstLength) to bytes.copyOfRange(secondAt + 2, bytes.size)
+    }
+
+    private fun readU16(bytes: ByteArray, at: Int): Int =
+        ((bytes[at].toInt() and 0xFF) shl 8) or (bytes[at + 1].toInt() and 0xFF)
+
+    private fun isCanonicalLowS(signature: ByteArray): Boolean {
+        if (signature.size != SECP_SIG_BYTES) return false
+        val r = BigInteger(1, signature.copyOfRange(0, 32))
+        val s = BigInteger(1, signature.copyOfRange(32, 64))
+        return r > BigInteger.ZERO && r < CURVE.n && s > BigInteger.ZERO && s <= HALF_CURVE_ORDER
     }
 
     private fun canonicalSpki(bytes: ByteArray): SubjectPublicKeyInfo? {
