@@ -10,5 +10,7 @@ crypto.pqc_verify_signature(data_hash: byte_array, pubkey: byte_array, signature
 
     `algorithm` may also be `hybrid-secp256k1-mldsa65`. That checks the FT4 envelope:
     a 33-byte secp256k1 key plus the ML-DSA-65 key, and both signatures over
-    SHA-256("chromia-pqc-v1:hybrid-secp256k1-mldsa65" || digest). High-S secp256k1
+    d' = SHA-256(D || digest) with D = "chromia-pqc-v1:hybrid-secp256k1-mldsa65".
+    The ML-DSA-65 half uses D as its FIPS 204 context (Chromia PQ signature spec v1),
+    so it is not interchangeable with a pure ML-DSA-65 signature. High-S secp256k1
     signatures are rejected. Consensus stays on secp256k1.

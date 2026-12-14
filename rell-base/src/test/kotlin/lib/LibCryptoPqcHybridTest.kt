@@ -10,6 +10,7 @@ import net.postchain.crypto.Secp256K1CryptoSystem
 import net.postchain.crypto.Signature as PostchainSignature
 import net.postchain.crypto.encodeSignature
 import net.postchain.rell.base.testutils.BaseRellTest
+import org.bouncycastle.jcajce.spec.ContextParameterSpec
 import org.bouncycastle.jcajce.spec.MLDSAParameterSpec
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.math.BigInteger
@@ -56,6 +57,23 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
         chk(call(digest, signed.pubkey, encode(HEADER, high, mlSig)), "boolean[false]")
     }
 
+    @Test fun mlDsaHalfWithEmptyContextIsRejected() {
+        val digest = sha256("ft4-auth-digest".toByteArray())
+        val preSpec = signHybridOver(digest, domainDigest(digest), mlContext = ByteArray(0))
+        chk(call(digest, preSpec.pubkey, preSpec.signature), "boolean[false]")
+        val spec = signHybridOver(digest, domainDigest(digest))
+        chk(call(digest, spec.pubkey, spec.signature), "boolean[true]")
+    }
+
+    @Test fun hybridMlDsaHalfIsNotAPureMlDsa65Signature() {
+        val digest = sha256("ft4-auth-digest".toByteArray())
+        val signed = signHybrid(digest)
+        val mlSig = signed.signature.copyOfRange(signed.signature.size - 3309, signed.signature.size)
+        assertTrue(Lib_Crypto_Pqc.verifyMlDsa65Message(signed.domain, signed.mlPub, mlSig, DOMAIN))
+        assertFalse(Lib_Crypto_Pqc.verifyMlDsa65(signed.domain, signed.mlPub, mlSig))
+        chk("crypto.pqc_verify_signature(${hex(signed.domain)}, ${hex(signed.mlPub)}, ${hex(mlSig)}, 'ml-dsa-65')", "boolean[false]")
+    }
+
     private fun highS(signature: ByteArray): ByteArray {
         val r = BigInteger(1, signature.copyOfRange(0, 32))
         val s = BigInteger(1, signature.copyOfRange(32, 64))
@@ -67,7 +85,7 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
 
     private fun signHybrid(digest: ByteArray): Signed = signHybridOver(digest, domainDigest(digest))
 
-    private fun signHybridOver(accountDigest: ByteArray, signedDigest: ByteArray): Signed {
+    private fun signHybridOver(accountDigest: ByteArray, signedDigest: ByteArray, mlContext: ByteArray = DOMAIN): Signed {
         val secpKey = secp.generateKeyPair()
         val generator = KeyPairGenerator.getInstance("ML-DSA", "BC")
         generator.initialize(MLDSAParameterSpec.ml_dsa_65)
@@ -75,6 +93,7 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
         val secpSig = secp.buildSigMaker(secpKey).signDigest(signedDigest).data
         val mlSig = Signature.getInstance("ML-DSA", "BC").run {
             initSign(ml.private)
+            if (mlContext.isNotEmpty()) setParameter(ContextParameterSpec(mlContext))
             update(signedDigest)
             sign()
         }
@@ -88,8 +107,7 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
     }
 
     private fun domainDigest(digest: ByteArray): ByteArray {
-        val prefix = "chromia-pqc-v1:hybrid-secp256k1-mldsa65".toByteArray()
-        return sha256(prefix + digest)
+        return sha256(DOMAIN + digest)
     }
 
     private fun encode(header: ByteArray, first: ByteArray, second: ByteArray): ByteArray {
@@ -125,6 +143,7 @@ class LibCryptoPqcHybridTest : BaseRellTest() {
 
     companion object {
         private val HEADER = byteArrayOf(0x50, 0x51, 0x01, 0x02)
+        private val DOMAIN = "chromia-pqc-v1:hybrid-secp256k1-mldsa65".toByteArray(Charsets.US_ASCII)
 
         init {
             if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {

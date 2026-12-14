@@ -18,6 +18,7 @@ import org.bouncycastle.asn1.ASN1Encoding
 import org.bouncycastle.asn1.ASN1InputStream
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.jcajce.spec.ContextParameterSpec
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
@@ -30,17 +31,24 @@ import java.security.spec.X509EncodedKeySpec
 /**
  * Rell binding for the Postchain ML-DSA-65 verifier.
  *
- * `ml-dsa-65` matches Postchain `MlDsa65CryptoSystem`: pure ML-DSA over the 32-byte digest.
- * `hybrid-secp256k1-mldsa65` matches the FT4 envelope: both secp256k1 and ML-DSA-65 must
- * verify SHA-256("chromia-pqc-v1:hybrid-secp256k1-mldsa65" || digest). A digest tag is not
- * a signature. This does not replace secp256k1 consensus.
+ * Follows the Chromia PQ signature spec v1, like Postchain, FT4 and the TypeScript SDK.
+ * - `ml-dsa-65` matches Postchain `MlDsa65CryptoSystem`: pure ML-DSA over the 32-byte digest,
+ *   empty FIPS 204 context.
+ * - `hybrid-secp256k1-mldsa65` matches the FT4 envelope. With D = "chromia-pqc-v1:hybrid-secp256k1-mldsa65"
+ *   and d' = SHA-256(D || digest), secp256k1 must verify d' and ML-DSA-65 must verify d' with the
+ *   FIPS 204 context set to D. A digest tag is not a signature.
+ *
+ * This does not replace secp256k1 consensus. The object is public so that conformance tests
+ * (NIST ACVP, cross-implementation vectors) can reach [verifyMlDsa65Message].
  */
-internal object Lib_Crypto_Pqc {
+object Lib_Crypto_Pqc {
     private const val PROVIDER = "BC"
     private const val ALGORITHM = "ML-DSA"
     private const val SCHEME_ID = "ml-dsa-65"
     private const val HYBRID_ID = "hybrid-secp256k1-mldsa65"
     private const val HYBRID_DOMAIN = "chromia-pqc-v1:hybrid-secp256k1-mldsa65"
+    private val HYBRID_DOMAIN_BYTES = HYBRID_DOMAIN.toByteArray(Charsets.US_ASCII)
+    private const val MAX_CONTEXT_BYTES = 255
     private val HYBRID_HEADER = byteArrayOf(0x50, 0x51, 0x01, 0x02)
     private const val DIGEST_BYTES = 32
     private const val SECP_PUB_BYTES = 33
@@ -61,7 +69,8 @@ internal object Lib_Crypto_Pqc {
 
                 `ml-dsa-65` requires the canonical 1,974-byte SPKI and a 3,309-byte signature.
                 `hybrid-secp256k1-mldsa65` requires the 2,015-byte FT4 envelope and a 3,381-byte envelope.
-                Both hybrid halves must verify the domain digest. A SHA-256 tag is rejected.
+                Both hybrid halves must verify the domain digest; the ML-DSA half uses the domain string as its
+                FIPS 204 context. A SHA-256 tag is rejected.
                 secp256k1-only signatures still use `verify_signature()`.
             """.comment()
             val data_hash by param(Rt_ByteArrayValue, comment = "the 32-byte digest that was signed")
@@ -101,10 +110,19 @@ internal object Lib_Crypto_Pqc {
             false
         }
         if (!secpOk) return false
-        return verifyMlDsa65(domain, publicParts.second, signatureParts.second)
+        return verifyMlDsa65Message(domain, publicParts.second, signatureParts.second, HYBRID_DOMAIN_BYTES)
     }
 
-    fun verifyMlDsa65(digest: ByteArray, pubkey: ByteArray, signature: ByteArray): Boolean {
+    fun verifyMlDsa65(digest: ByteArray, pubkey: ByteArray, signature: ByteArray): Boolean =
+        verifyMlDsa65Message(digest, pubkey, signature, ByteArray(0))
+
+    /**
+     * Pure (non-prehash) FIPS 204 ML-DSA-65 verification of [message] under [context], on the code
+     * path the builtin uses. The context is set after `initVerify`, which works on every
+     * BouncyCastle release. Returns `false` for anything malformed.
+     */
+    fun verifyMlDsa65Message(message: ByteArray, pubkey: ByteArray, signature: ByteArray, context: ByteArray): Boolean {
+        require(context.size <= MAX_CONTEXT_BYTES) { "ML-DSA context must be at most $MAX_CONTEXT_BYTES bytes" }
         if (pubkey.size != SPKI_BYTES || signature.size != SIGNATURE_BYTES) return false
         val spki = canonicalSpki(pubkey) ?: return false
         if (spki.algorithm.algorithm != OID) return false
@@ -114,7 +132,8 @@ internal object Lib_Crypto_Pqc {
                 .generatePublic(X509EncodedKeySpec(pubkey))
             Signature.getInstance(ALGORITHM, PROVIDER).run {
                 initVerify(publicKey)
-                update(digest)
+                if (context.isNotEmpty()) setParameter(ContextParameterSpec(context))
+                update(message)
                 verify(signature)
             }
         } catch (_: Exception) {
@@ -123,7 +142,7 @@ internal object Lib_Crypto_Pqc {
     }
 
     private fun domainDigest(dataHash: ByteArray): ByteArray {
-        val prefix = HYBRID_DOMAIN.toByteArray(Charsets.UTF_8)
+        val prefix = HYBRID_DOMAIN_BYTES
         val input = ByteArray(prefix.size + dataHash.size)
         System.arraycopy(prefix, 0, input, 0, prefix.size)
         System.arraycopy(dataHash, 0, input, prefix.size, dataHash.size)
