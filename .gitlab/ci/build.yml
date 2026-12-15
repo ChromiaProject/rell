@@ -35,3 +35,4 @@ pq-kat:
     - ./gradlew $GRADLE_FLAGS_MEDIUM :rell-base:test
       --tests 'net.postchain.rell.base.lib.LibCryptoPqcConformanceTest'
       --tests 'net.postchain.rell.base.lib.LibCryptoPqcHybridTest'
+      --tests 'net.postchain.rell.base.lib.LibCryptoPqcSecpHybridTest'

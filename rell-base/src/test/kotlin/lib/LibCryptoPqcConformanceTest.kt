@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import net.postchain.common.hexStringToByteArray
 import net.postchain.common.toHex
 import net.postchain.rell.base.testutils.BaseRellTest
+import java.util.zip.GZIPInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -18,6 +19,8 @@ import kotlin.test.assertTrue
  * the Chromia PQ signature spec v1.
  *
  * - NIST ACVP FIPS 204 sigVer, ML-DSA-65, external interface, pure: 15 cases, every verdict must match.
+ * - NIST ACVP sigVer for the post-quantum halves of the secp256k1 hybrids 0x03 to 0x06 (ML-DSA-87, SLH-DSA-SHA2-192f,
+ *   192s, 256s), through the same verifier the hybrids use: 39 cases, every verdict must match.
  * - Spec v1 cross-implementation vectors (Postchain sandbox, Rell sandbox, TypeScript SDK, FT4, Postchain
  *   upstream): each valid vector verifies through the Rell builtin, under its own algorithm only, and fails
  *   when one digest bit flips. The hybrid vector produced before the spec's ML-DSA context must fail.
@@ -27,7 +30,9 @@ class LibCryptoPqcConformanceTest : BaseRellTest() {
 
     private fun load(name: String): JsonNode {
         val url = javaClass.getResource("/pqc/$name") ?: throw IllegalStateException("Missing test resource /pqc/$name")
-        return url.openStream().use { mapper.readTree(it) }
+        return url.openStream().use { raw ->
+            if (name.endsWith(".gz")) GZIPInputStream(raw).use { mapper.readTree(it) } else mapper.readTree(raw)
+        }
     }
 
     private fun JsonNode.bytes(field: String) = get(field).asText().hexStringToByteArray()
@@ -48,9 +53,38 @@ class LibCryptoPqcConformanceTest : BaseRellTest() {
         assertTrue(valid in 1 until cases.size)
     }
 
+    @Test fun nistAcvpSigVerForTheHybridPostQuantumHalves() {
+        val cases = load("acvp-hybrid-pq-sigver.json.gz").get("sigVer").toList()
+        assertEquals(39, cases.size)
+        val hybridOf = mapOf(
+            "ML-DSA-87" to "hybrid-secp256k1-mldsa87",
+            "SLH-DSA-SHA2-192f" to "hybrid-secp256k1-slhdsa-sha2-192f",
+            "SLH-DSA-SHA2-192s" to "hybrid-secp256k1-slhdsa-sha2-192s",
+            "SLH-DSA-SHA2-256s" to "hybrid-secp256k1-slhdsa-sha2-256s",
+        )
+        val valid = mutableMapOf<String, Int>()
+        for (case in cases) {
+            val set = case.get("parameterSet").asText()
+            val hybrid = Lib_Crypto_Pqc.SECP_HYBRIDS.getValue(hybridOf.getValue(set))
+            val pk = case.bytes("pk")
+            val spki = org.bouncycastle.asn1.x509.SubjectPublicKeyInfo(
+                org.bouncycastle.asn1.x509.AlgorithmIdentifier(hybrid.oid), pk,
+            ).encoded
+            assertEquals(hybrid.pqSpkiBytes, spki.size, set)
+            val expected = case.get("testPassed").asBoolean()
+            val actual = Lib_Crypto_Pqc.verifyPqMessage(
+                hybrid.jcaAlgorithm, hybrid.oid, hybrid.pqSpkiBytes, hybrid.pqSignatureBytes,
+                case.bytes("message"), spki, case.bytes("signature"), case.bytes("context"),
+            )
+            assertEquals(expected, actual, "$set tcId ${case.get("tcId").asText()} (${case.get("reason")?.asText()})")
+            if (expected) valid.merge(set, 1, Int::plus)
+        }
+        assertEquals(hybridOf.keys, valid.keys)
+    }
+
     @Test fun specV1VectorsThroughTheBuiltin() {
         val vectors = load("pqc-spec-v1-vectors.json").get("vectors").toList()
-        assertEquals(9, vectors.size)
+        assertEquals(18, vectors.size)
         val algorithms = vectors.map { it.get("algorithm").asText() }.toSet()
         for (v in vectors) {
             val algorithm = v.get("algorithm").asText()
