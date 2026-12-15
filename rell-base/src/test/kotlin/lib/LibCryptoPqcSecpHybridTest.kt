@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 /**
  * `crypto.pqc_verify_signature` for the secp256k1 hybrids registered after `hybrid-secp256k1-mldsa65`:
- * SLH-DSA-SHA2-192f (0x03), SLH-DSA-SHA2-192s (0x04), ML-DSA-87 (0x05) and SLH-DSA-SHA2-256s (0x06),
+ * SLH-DSA-SHA2-192f (0x03), SLH-DSA-SHA2-192s (0x04), ML-DSA-87 (0x05), SLH-DSA-SHA2-256s (0x06) and SLH-DSA-SHA2-256f (0x07),
  * with real secp256k1 and real FIPS 204 / FIPS 205 signatures from BouncyCastle.
  */
 class LibCryptoPqcSecpHybridTest : BaseRellTest() {
@@ -45,6 +45,8 @@ class LibCryptoPqcSecpHybridTest : BaseRellTest() {
             MLDSAParameterSpec.ml_dsa_65, 2655, 4699),
         Case("hybrid-secp256k1-slhdsa-sha2-256s", 0x06, "SLH-DSA", SLHDSAParameterSpec.slh_dsa_sha2_256s,
             SLHDSAParameterSpec.slh_dsa_shake_256s, 123, 29864),
+        Case("hybrid-secp256k1-slhdsa-sha2-256f", 0x07, "SLH-DSA", SLHDSAParameterSpec.slh_dsa_sha2_256f,
+            SLHDSAParameterSpec.slh_dsa_shake_256f, 123, 49928),
     )
     private val allIds = cases.map { it.id } + "hybrid-secp256k1-mldsa65"
 
@@ -69,7 +71,7 @@ class LibCryptoPqcSecpHybridTest : BaseRellTest() {
             for (other in allIds - c.id) {
                 chk(call(digest, signed.pubkey, signed.signature, other), "boolean[false]")
             }
-            for (b in listOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xFF).filter { it != c.idByte }) {
+            for (b in listOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xFF).filter { it != c.idByte }) {
                 val key = signed.pubkey.copyOf().also { it[3] = b.toByte() }
                 val sig = signed.signature.copyOf().also { it[3] = b.toByte() }
                 for (id in allIds) chk(call(digest, key, sig, id), "boolean[false]")

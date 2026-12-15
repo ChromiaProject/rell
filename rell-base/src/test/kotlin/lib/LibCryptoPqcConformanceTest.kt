@@ -19,8 +19,8 @@ import kotlin.test.assertTrue
  * the Chromia PQ signature spec v1.
  *
  * - NIST ACVP FIPS 204 sigVer, ML-DSA-65, external interface, pure: 15 cases, every verdict must match.
- * - NIST ACVP sigVer for the post-quantum halves of the secp256k1 hybrids 0x03 to 0x06 (ML-DSA-87, SLH-DSA-SHA2-192f,
- *   192s, 256s), through the same verifier the hybrids use: 39 cases, every verdict must match.
+ * - NIST ACVP sigVer for the post-quantum halves of the secp256k1 hybrids 0x03 to 0x07 (ML-DSA-87, SLH-DSA-SHA2-192f,
+ *   192s, 256s, 256f), through the same verifier the hybrids use: 47 cases, every verdict must match.
  * - Spec v1 cross-implementation vectors (Postchain sandbox, Rell sandbox, TypeScript SDK, FT4, Postchain
  *   upstream): each valid vector verifies through the Rell builtin, under its own algorithm only, and fails
  *   when one digest bit flips. The hybrid vector produced before the spec's ML-DSA context must fail.
@@ -55,12 +55,13 @@ class LibCryptoPqcConformanceTest : BaseRellTest() {
 
     @Test fun nistAcvpSigVerForTheHybridPostQuantumHalves() {
         val cases = load("acvp-hybrid-pq-sigver.json.gz").get("sigVer").toList()
-        assertEquals(39, cases.size)
+        assertEquals(47, cases.size)
         val hybridOf = mapOf(
             "ML-DSA-87" to "hybrid-secp256k1-mldsa87",
             "SLH-DSA-SHA2-192f" to "hybrid-secp256k1-slhdsa-sha2-192f",
             "SLH-DSA-SHA2-192s" to "hybrid-secp256k1-slhdsa-sha2-192s",
             "SLH-DSA-SHA2-256s" to "hybrid-secp256k1-slhdsa-sha2-256s",
+            "SLH-DSA-SHA2-256f" to "hybrid-secp256k1-slhdsa-sha2-256f",
         )
         val valid = mutableMapOf<String, Int>()
         for (case in cases) {

@@ -39,9 +39,10 @@ import java.security.spec.X509EncodedKeySpec
  *   and d' = SHA-256(D || digest), secp256k1 must verify d' and ML-DSA-65 must verify d' with the
  *   FIPS 204 context set to D. A digest tag is not a signature.
  * - The hybrids registered after it use the same construction with D = "chromia-pqc-v1:<algorithm id>" and
- *   their own id byte: `hybrid-secp256k1-slhdsa-sha2-192f` (0x03), `hybrid-secp256k1-slhdsa-sha2-192s` (0x04,
- *   the validator backup), `hybrid-secp256k1-mldsa87` (0x05, NIST category 5) and
- *   `hybrid-secp256k1-slhdsa-sha2-256s` (0x06, NIST category 5). Their post-quantum half is pure FIPS 205
+ *   their own id byte: `hybrid-secp256k1-slhdsa-sha2-192f` (0x03, the validator backup),
+ *   `hybrid-secp256k1-slhdsa-sha2-192s` (0x04), `hybrid-secp256k1-mldsa87` (0x05, NIST category 5),
+ *   `hybrid-secp256k1-slhdsa-sha2-256s` (0x06, NIST category 5) and `hybrid-secp256k1-slhdsa-sha2-256f` (0x07,
+ *   NIST category 5, the category 5 validator backup). Their post-quantum half is pure FIPS 205
  *   SLH-DSA or FIPS 204 ML-DSA-87 with the context set to D. They match Postchain `HybridSecp256k1PqHybrid`.
  *
  * This does not replace secp256k1 consensus. The object is public so that conformance tests
@@ -88,6 +89,7 @@ object Lib_Crypto_Pqc {
         SecpHybrid("hybrid-secp256k1-slhdsa-sha2-192s", 0x04, "SLH-DSA", NISTObjectIdentifiers.id_slh_dsa_sha2_192s, 66, 16224),
         SecpHybrid("hybrid-secp256k1-mldsa87", 0x05, ALGORITHM, NISTObjectIdentifiers.id_ml_dsa_87, 2614, 4627),
         SecpHybrid("hybrid-secp256k1-slhdsa-sha2-256s", 0x06, "SLH-DSA", NISTObjectIdentifiers.id_slh_dsa_sha2_256s, 82, 29792),
+        SecpHybrid("hybrid-secp256k1-slhdsa-sha2-256f", 0x07, "SLH-DSA", NISTObjectIdentifiers.id_slh_dsa_sha2_256f, 82, 49856),
     ).associateBy { it.id }
 
     fun register(dsl: Ld_NamespaceDsl) = with(dsl) {
@@ -98,8 +100,9 @@ object Lib_Crypto_Pqc {
                 `ml-dsa-65` requires the canonical 1,974-byte SPKI and a 3,309-byte signature.
                 `hybrid-secp256k1-mldsa65` requires the 2,015-byte FT4 envelope and a 3,381-byte envelope.
                 `hybrid-secp256k1-slhdsa-sha2-192f` and `-192s` (107-byte key; 35,736 / 16,296-byte signature),
-                `hybrid-secp256k1-mldsa87` (2,655 / 4,699 bytes) and `hybrid-secp256k1-slhdsa-sha2-256s`
-                (123 / 29,864 bytes) use the same envelope with their own id byte.
+                `hybrid-secp256k1-mldsa87` (2,655 / 4,699 bytes), `hybrid-secp256k1-slhdsa-sha2-256s`
+                (123 / 29,864 bytes) and `hybrid-secp256k1-slhdsa-sha2-256f` (123 / 49,928 bytes) use the same
+                envelope with their own id byte.
                 Both hybrid halves must verify the domain digest; the post-quantum half uses the domain string as its
                 FIPS 204 / FIPS 205 context. A SHA-256 tag is rejected. An unknown algorithm is an error.
                 secp256k1-only signatures still use `verify_signature()`.
